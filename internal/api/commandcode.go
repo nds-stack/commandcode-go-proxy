@@ -90,18 +90,36 @@ func (e *CCError) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// CCTokenDetails mirrors the token breakdown objects the API nests inside
+// totalUsage (inputTokenDetails / outputTokenDetails).
+type CCTokenDetails struct {
+	NoCacheTokens    int `json:"noCacheTokens"`
+	CacheReadTokens  int `json:"cacheReadTokens"`
+	CacheWriteTokens int `json:"cacheWriteTokens"`
+	TextTokens       int `json:"textTokens"`
+	ReasoningTokens  int `json:"reasoningTokens"`
+}
+
+type CCTotalUsage struct {
+	InputTokens        int             `json:"inputTokens"`
+	OutputTokens       int             `json:"outputTokens"`
+	TotalTokens        int             `json:"totalTokens"`
+	ReasoningTokens    int             `json:"reasoningTokens"`
+	CachedInputTokens  int             `json:"cachedInputTokens"`
+	InputTokenDetails  *CCTokenDetails `json:"inputTokenDetails,omitempty"`
+	OutputTokenDetails *CCTokenDetails `json:"outputTokenDetails,omitempty"`
+}
+
 type CCStreamEvent struct {
-	Type         string         `json:"type"`
-	Text         string         `json:"text"`
-	ID           string         `json:"id"`
-	Delta        string         `json:"delta"`
-	Input        map[string]any `json:"input"`
-	ToolCallID   string         `json:"toolCallId"`
-	ToolName     string         `json:"toolName"`
-	FinishReason string         `json:"finishReason"`
-	Error        *CCError       `json:"error"`
-	TotalUsage *struct {
-		InputTokens  int `json:"inputTokens"`
-		OutputTokens int `json:"outputTokens"`
-	} `json:"totalUsage"`
+	Type            string         `json:"type"`
+	Text            string         `json:"text"`
+	ID              string         `json:"id"`
+	Delta           string         `json:"delta"`
+	Input           map[string]any `json:"input"`
+	ToolCallID      string         `json:"toolCallId"`
+	ToolName        string         `json:"toolName"`
+	FinishReason    string         `json:"finishReason"`
+	RawFinishReason string         `json:"rawFinishReason"`
+	Error           *CCError       `json:"error"`
+	TotalUsage      *CCTotalUsage  `json:"totalUsage"`
 }

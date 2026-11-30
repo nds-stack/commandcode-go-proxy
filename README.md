@@ -100,6 +100,10 @@ Proxy menerima full model ID dan alias pendek:
 |-------|-------|
 | `deepseek-v4-pro`, `deepseek-v4`, `deepseek-pro` | `deepseek/deepseek-v4-pro` |
 | `deepseek-v4-flash`, `deepseek-flash` | `deepseek/deepseek-v4-flash` |
+| `deepseek-v4.1-flash`, `deepseek-v4.1`, `deepseek-v41-flash` | `deepseek/deepseek-v4.1-flash` |
+| `deepseek-v4.1-flash-fast`, `deepseek-v41-flash-fast` | `deepseek/deepseek-v4.1-flash-fast` |
+| `deepseek-v4-flash-fast` | `deepseek/deepseek-v4-flash-fast` |
+| `deepseek-v4-flash-vision`, `deepseek-vision` | `deepseek/deepseek-v4-flash-vision-exp` |
 | `minimax-m2.7`, `minimax2.7` | `MiniMaxAI/MiniMax-M2.7` |
 | `minimax-m2.5`, `minimax2.5`, `minimax` | `MiniMaxAI/MiniMax-M2.5` |
 | `glm-5.1` | `zai-org/GLM-5.1` |
@@ -162,8 +166,8 @@ Client (OpenAI SDK/curl)
 ```
 
 1. Client kirim request format OpenAI
-2. Proxy konversi ke format CommandCode (extract system message, map model, convert messages, validasi reasoning effort)
-3. Proxy forward ke `api.commandcode.ai/alpha/generate` dengan header lengkap (session ID, version, taste-learning, co-flag, project-slug)
+2. Proxy konversi ke format CommandCode (extract system message, map model, convert messages, normalisasi reasoning effort). `reasoning_effort` hanya dikirim kalau nilainya valid (`off`, `low`, `medium`, `high`, `xhigh`, `max`); kalau client tidak mengirim system message, proxy mengirim system minimal supaya server tidak menyuntik prompt harness bawaan (±7.6k token per request)
+3. Proxy forward ke `api.commandcode.ai/alpha/generate` dengan header lengkap (session ID, version, taste-learning, project-slug)
 4. Respons streaming NDJSON dari CommandCode dikonversi balik ke SSE format OpenAI
 5. Retry otomatis (10x, exponential backoff) untuk error: network connection lost, gateway failed, timeout, rate limit, service unavailable, connection error
 6. Idle timeout 2 menit — kalau stream tidak ada data baru, retry otomatis

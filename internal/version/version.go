@@ -22,6 +22,11 @@ var (
 
 const versionCacheDuration = 30 * time.Minute
 
+// fallbackVersion is used when the npm registry cannot be reached and no
+// cached version exists. The API rejects requests whose x-command-code-version
+// header is missing or below its minimum, so "unknown" is never safe.
+const fallbackVersion = "1.93.5"
+
 // GetCommandCodeVersion fetches the latest version from npm registry
 // It caches the result for 30 minutes to avoid excessive API calls
 func GetCommandCodeVersion() string {
@@ -47,7 +52,7 @@ func GetCommandCodeVersion() string {
 		if versionInfo != nil {
 			return versionInfo.Version
 		}
-		return "unknown"
+		return fallbackVersion
 	}
 
 	versionInfo = newInfo

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	stdjson "encoding/json"
 	"fmt"
 	"io"
 	"log"
@@ -12,10 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nds-stack/commandcode-go-proxy/internal/api"
-	"github.com/nds-stack/commandcode-go-proxy/internal/version"
 	"github.com/google/uuid"
 	jsoniter "github.com/json-iterator/go"
+	"github.com/nds-stack/commandcode-go-proxy/internal/api"
+	"github.com/nds-stack/commandcode-go-proxy/internal/version"
 )
 
 var json = jsoniter.ConfigCompatibleWithStandardLibrary
@@ -29,6 +30,11 @@ const retryRateLimitBase = 5 * time.Second
 const retryRateLimitMax = 60 * time.Second
 const streamIdleTimeout = 2 * time.Minute
 const debugLogLimit = 20000
+
+// defaultSystemPrompt is sent when the client supplies no system message.
+// An empty/omitted system makes the API inject its own multi-thousand-token
+// harness prompt, which is slow, expensive and changes model behaviour.
+const defaultSystemPrompt = "You are a helpful assistant."
 
 func truncateLog(s string) string {
 	if len(s) <= debugLogLimit {
@@ -66,13 +72,13 @@ func getSessionID(clientHeaders http.Header, apiKey string) string {
 
 	// 2. Hash all static headers (exclude dynamic ones)
 	exclude := map[string]bool{
-		"content-length":  true,
-		"cookie":          true,
-		"cookies":         true,
-		"set-cookie":      true,
-		"date":            true,
+		"content-length":    true,
+		"cookie":            true,
+		"cookies":           true,
+		"set-cookie":        true,
+		"date":              true,
 		"if-modified-since": true,
-		"if-none-match":   true,
+		"if-none-match":     true,
 	}
 	var parts []string
 	for name, values := range clientHeaders {
@@ -111,8 +117,8 @@ func (p *Proxy) writeOpenAIError(w http.ResponseWriter, status int, message, err
 }
 
 func normalizeFinishReason(reason string) string {
-	switch reason {
-	case "tool_calls", "tool-calls":
+	switch strings.ToLower(strings.TrimSpace(reason)) {
+	case "tool_calls", "tool-calls", "tool_use", "tool-use":
 		return "tool_calls"
 	case "length", "max_tokens":
 		return "length"
@@ -121,6 +127,15 @@ func normalizeFinishReason(reason string) string {
 	default:
 		return "stop"
 	}
+}
+
+// finishReasonOf prefers the normalized field and falls back to the raw one,
+// since the API may send either depending on the upstream provider.
+func finishReasonOf(event api.CCStreamEvent) string {
+	if event.FinishReason != "" {
+		return event.FinishReason
+	}
+	return event.RawFinishReason
 }
 
 // Proxy struct
@@ -137,10 +152,10 @@ func NewProxy(apiKey string, timeout time.Duration) *Proxy {
 		timeout = defaultTimeout
 	}
 	transport := &http.Transport{
-		MaxIdleConns:        20,
-		IdleConnTimeout:     90 * time.Second,
-		DisableCompression:  false,
-		ForceAttemptHTTP2:   true,
+		MaxIdleConns:       20,
+		IdleConnTimeout:    90 * time.Second,
+		DisableCompression: false,
+		ForceAttemptHTTP2:  true,
 		DialContext: (&net.Dialer{
 			Timeout:   30 * time.Second,
 			KeepAlive: 30 * time.Second,
@@ -153,23 +168,24 @@ func NewProxy(apiKey string, timeout time.Duration) *Proxy {
 	}
 }
 
-// normalizeReasoningEffort validates and normalizes reasoning_effort value
+// normalizeReasoningEffort returns the value only when the API accepts it.
+// Empty result means "not set", so the field is omitted and the model keeps
+// its own default effort instead of being forced to an invalid value.
 func normalizeReasoningEffort(val string) string {
-	valid := map[string]bool{"low": true, "medium": true, "high": true}
-	if valid[val] {
-		return val
+	switch strings.ToLower(strings.TrimSpace(val)) {
+	case "off", "low", "medium", "high", "xhigh", "max":
+		return strings.ToLower(strings.TrimSpace(val))
 	}
-	lower := strings.ToLower(val)
-	if valid[lower] {
-		return lower
-	}
-	return "low"
+	return ""
 }
 
 // BuildRequest builds the CommandCode request body
 func (p *Proxy) BuildRequest(openAIReq api.OpenAIChatRequest) (api.CCRequestBody, error) {
 	model := MapModel(openAIReq.Model)
 	system, msgs := ExtractSystem(openAIReq.Messages)
+	if strings.TrimSpace(system) == "" {
+		system = defaultSystemPrompt
+	}
 	ccMessages := ConvertMessages(msgs)
 
 	maxTokens := 64000
@@ -203,13 +219,13 @@ func (p *Proxy) BuildRequest(openAIReq api.OpenAIChatRequest) (api.CCRequestBody
 		PermissionMode: "standard",
 		ThreadID:       uuid.New().String(),
 		Params: api.CCChatParams{
-			Model:            model,
-			Messages:         ccMessages,
-			Tools:            tools,
-			System:           system,
-			MaxTokens:        maxTokens,
-			Stream:           true,
-			ReasoningEffort:  normalizeReasoningEffort(openAIReq.ReasoningEffort),
+			Model:           model,
+			Messages:        ccMessages,
+			Tools:           tools,
+			System:          system,
+			MaxTokens:       maxTokens,
+			Stream:          true,
+			ReasoningEffort: normalizeReasoningEffort(openAIReq.ReasoningEffort),
 		},
 	}
 
@@ -455,7 +471,7 @@ streamLoop:
 			toolCallIndexes = map[string]int{}
 		}
 
-		decoder := json.NewDecoder(resp.Body)
+		decoder := stdjson.NewDecoder(resp.Body)
 		finished := false
 		eventCh := make(chan decodeResult, 1)
 
@@ -672,7 +688,7 @@ streamLoop:
 						promptTokens = event.TotalUsage.InputTokens
 						completionTokens = event.TotalUsage.OutputTokens
 					}
-					reason := normalizeFinishReason(event.FinishReason)
+					reason := normalizeFinishReason(finishReasonOf(event))
 					usage := &api.OpenAIUsage{
 						PromptTokens:     promptTokens,
 						CompletionTokens: completionTokens,
@@ -727,7 +743,7 @@ func (p *Proxy) WriteSSE(w io.Writer, flusher http.Flusher, resp api.OpenAIChatR
 
 // NonStreamResponse handles non-streaming response
 func (p *Proxy) NonStreamResponse(w http.ResponseWriter, ccResp *http.Response, requestID, model string, created int64) {
-	decoder := json.NewDecoder(ccResp.Body)
+	decoder := stdjson.NewDecoder(ccResp.Body)
 
 	var content strings.Builder
 	var reasoning strings.Builder
