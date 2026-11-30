@@ -86,11 +86,13 @@ for chunk in stream:
 
 Proxy ini bisa dipakai sebagai provider OpenAI-compatible di [OpenCode](https://opencode.ai). Tambahkan ke `~/.config/opencode/opencode.jsonc`:
 
+> ID provider sengaja memakai `ccproxy`, bukan `commandcode`, karena `commandcode` sudah ada di katalog bawaan OpenCode. Kalau id-nya sama, model akan muncul dobel.
+
 ```jsonc
 {
   "providers": {
-    "commandcode": {
-      "name": "CommandCode (proxy)",
+    "ccproxy": {
+      "name": "CommandCode Go (proxy)",
       "package": "@opencode/ai/providers/openai-compatible",
       "settings": { "baseURL": "http://127.0.0.1:9173/v1" },
       "compatibility": {
@@ -120,10 +122,10 @@ Jalankan proxy dengan key dari `~/.commandcode/auth.json` (key disimpan di sisi 
 powershell -ExecutionPolicy Bypass -File .\scripts\start-proxy.ps1
 ```
 
-Lalu pilih model di `/models` (grup **CommandCode (proxy)**), atau langsung:
+Lalu pilih model di `/models` (grup **CommandCode Go (proxy)**), atau langsung:
 
 ```bash
-opencode run --model commandcode/deepseek-v4-flash "Halo!"
+opencode run --model ccproxy/deepseek-v4.1-flash "Halo!"
 ```
 
 ## Endpoint
