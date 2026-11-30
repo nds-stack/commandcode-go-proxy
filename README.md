@@ -82,6 +82,50 @@ for chunk in stream:
         print(chunk.choices[0].delta.content, end="")
 ```
 
+### Contoh dengan OpenCode
+
+Proxy ini bisa dipakai sebagai provider OpenAI-compatible di [OpenCode](https://opencode.ai). Tambahkan ke `~/.config/opencode/opencode.jsonc`:
+
+```jsonc
+{
+  "providers": {
+    "commandcode": {
+      "name": "CommandCode (proxy)",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": { "baseURL": "http://127.0.0.1:9173/v1" },
+      "compatibility": {
+        "reasoningField": "reasoning_content",
+        "maxTokensField": "max_tokens"
+      },
+      "models": {
+        "deepseek-v4.1-flash": {
+          "name": "DeepSeek V4.1 Flash",
+          "modelID": "deepseek/deepseek-v4.1-flash",
+          "capabilities": {
+            "tools": true,
+            "input": ["text"],
+            "output": ["text"]
+          },
+          "limit": { "context": 1000000, "output": 64000 }
+        }
+      }
+    }
+  }
+}
+```
+
+Jalankan proxy dengan key dari `~/.commandcode/auth.json` (key disimpan di sisi proxy, OpenCode tidak perlu kredensial):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\start-proxy.ps1
+```
+
+Lalu pilih model di `/models` (grup **CommandCode (proxy)**), atau langsung:
+
+```bash
+opencode run --model commandcode/deepseek-v4-flash "Halo!"
+```
+
 ## Endpoint
 
 | Method | Path | Fungsi |

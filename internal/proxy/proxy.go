@@ -280,15 +280,15 @@ func (p *Proxy) HandleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Get API key from client Authorization header or server default
-	apiKey := r.Header.Get("Authorization")
-	if apiKey != "" {
-		apiKey = strings.TrimPrefix(apiKey, "Bearer ")
-		apiKey = strings.TrimSpace(apiKey)
-	} else if p.APIKey != "" {
+	// Get API key from client Authorization header, falling back to the
+	// server default. An empty "Bearer " header counts as absent so a keyless
+	// client (e.g. OpenCode without a provider credential) still works.
+	apiKey := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+	if apiKey == "" {
 		apiKey = p.APIKey
-	} else {
-		p.writeOpenAIError(w, http.StatusUnauthorized, "API key required. Set Authorization header.", "authentication_error")
+	}
+	if apiKey == "" {
+		p.writeOpenAIError(w, http.StatusUnauthorized, "API key required. Set Authorization header or start the proxy with -api-key.", "authentication_error")
 		return
 	}
 

@@ -24,6 +24,37 @@ func fixMock(t *testing.T, body string) *httptest.Server {
 	}))
 }
 
+func TestFixKeyFallback(t *testing.T) {
+	for _, header := range []string{"", "Bearer "} {
+		var gotAuth string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotAuth = r.Header.Get("Authorization")
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(fixStream))
+		}))
+
+		p := NewProxy("server-key", 0)
+		p.BaseURL = srv.URL
+
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
+			strings.NewReader(`{"model":"deepseek-v4-flash","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
+		if header != "" {
+			req.Header.Set("Authorization", header)
+		}
+		rec := httptest.NewRecorder()
+		p.HandleChatCompletions(rec, req)
+		srv.Close()
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("header %q: status %d (%s)", header, rec.Code, rec.Body.String())
+		}
+		if gotAuth != "Bearer server-key" {
+			t.Errorf("header %q: upstream auth = %q, want server key", header, gotAuth)
+		}
+	}
+}
+
 func TestFixBuildRequestDefaults(t *testing.T) {
 	p := NewProxy("", 0)
 
