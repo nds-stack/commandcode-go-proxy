@@ -25,15 +25,28 @@ var Models = []ModelInfo{
 	{ID: "Qwen/Qwen3.6-Plus", Owner: "qwen", Aliases: []string{"qwen-3.6-plus", "qwen3.6-plus", "qwen3.6"}},
 	{ID: "stepfun/Step-3.5-Flash", Owner: "stepfun", Aliases: []string{"step-3.5-flash", "step3.5"}},
 	{ID: "google/gemini-3.1-flash-lite", Owner: "google", Aliases: []string{"gemini-3.1-flash-lite", "gemini-flash-lite"}},
-	{ID: "meta/muse-spark-1.3-contributor", Owner: "meta", Aliases: []string{"muse-spark-1.3", "muse-1.3"}},
+	{ID: "meta/muse-spark-1.3-contributor", Owner: "meta", Aliases: []string{"muse-spark-1.3", "muse-1.3", "muse-spark-1.3-contributor"}},
 }
 
 // MapModel maps short alias to full model ID
 func MapModel(name string) string {
 	lower := strings.ToLower(name)
 	for _, m := range Models {
+		if strings.ToLower(m.ID) == lower {
+			return m.ID
+		}
 		for _, alias := range m.Aliases {
 			if alias == lower {
+				return m.ID
+			}
+		}
+	}
+	// Upstream menebak provider "anthropic" kalau ID tidak berisi "/", dan
+	// menolak model non-Anthropic. Cocokkan juga bagian setelah "/" supaya
+	// "owner/model" dan "model" sama-sama dikenali.
+	if !strings.Contains(lower, "/") {
+		for _, m := range Models {
+			if strings.HasSuffix(strings.ToLower(m.ID), "/"+lower) {
 				return m.ID
 			}
 		}
