@@ -136,7 +136,34 @@ opencode run --model ccproxy/deepseek-v4.1-flash "Halo!"
 | `POST` | `/chat/completions` | Alias yang sama |
 | `POST` | `/v1/responses` | Responses API (kompatibel OpenAI) |
 | `GET` | `/v1/models` | Daftar model |
+| `GET` | `/v1/usage` | Sisa credit + limit 5 jam / mingguan |
+| `GET` | `/v1/usage/summary` | Total pemakaian pada billing period |
+| `GET` | `/v1/account` | Identitas akun (nama, email, org) |
 | `GET` | `/health` | Health check |
+
+### Cek credit
+
+```bash
+curl http://127.0.0.1:9173/v1/usage
+```
+
+```json
+{
+  "credits": {
+    "monthlyCredits": 8.45,
+    "purchasedCredits": 0,
+    "freeCredits": 0,
+    "belowThreshold": false
+  },
+  "windowLimits": {
+    "fiveHour": { "used": 0.46, "cap": 3, "exceeded": false, "resetAt": 1796179166168 },
+    "weekly":   { "used": 1.51, "cap": 6, "exceeded": false, "resetAt": 1796669402273 }
+  }
+}
+```
+
+Respons diteruskan apa adanya dari upstream, jadi field baru otomatis muncul tanpa
+perlu update proxy. `resetAt` berupa epoch milidetik.
 
 ## Model
 

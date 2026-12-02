@@ -25,6 +25,7 @@ var Models = []ModelInfo{
 	{ID: "Qwen/Qwen3.6-Plus", Owner: "qwen", Aliases: []string{"qwen-3.6-plus", "qwen3.6-plus", "qwen3.6"}},
 	{ID: "stepfun/Step-3.5-Flash", Owner: "stepfun", Aliases: []string{"step-3.5-flash", "step3.5"}},
 	{ID: "google/gemini-3.1-flash-lite", Owner: "google", Aliases: []string{"gemini-3.1-flash-lite", "gemini-flash-lite"}},
+	{ID: "meta/muse-spark-1.3-contributor", Owner: "meta", Aliases: []string{"muse-spark-1.3", "muse-1.3"}},
 }
 
 // MapModel maps short alias to full model ID

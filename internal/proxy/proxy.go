@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	stdjson "encoding/json"
 	"fmt"
 	"io"
@@ -100,9 +101,94 @@ func getSessionID(clientHeaders http.Header, apiKey string) string {
 }
 
 func (p *Proxy) debugClientf(format string, args ...any) {
+	if p.Debug {
+		log.Printf("[DEBUG-CLIENT] "+format, args...)
+	}
 }
 
 func (p *Proxy) debugServerf(format string, args ...any) {
+	if p.Debug {
+		log.Printf("[DEBUG-SERVER] "+format, args...)
+	}
+}
+
+// upstreamStatus memetakan error upstream ke status HTTP yang masuk akal,
+// karena upstream mengirim semua kegagalan sebagai event stream tanpa status.
+func upstreamStatus(message string) int {
+	switch {
+	case strings.Contains(message, "not available in your region"):
+		return http.StatusForbidden
+	case strings.Contains(message, "Unauthorized"), strings.Contains(message, "Invalid 'Authorization'"):
+		return http.StatusUnauthorized
+	case strings.Contains(message, "Rate limit"):
+		return http.StatusTooManyRequests
+	case strings.Contains(message, "Invalid request"), strings.Contains(message, "Validation error"):
+		return http.StatusBadRequest
+	default:
+		return http.StatusBadGateway
+	}
+}
+
+func upstreamErrorType(message string) string {
+	switch upstreamStatus(message) {
+	case http.StatusForbidden:
+		return "permission_error"
+	case http.StatusUnauthorized:
+		return "authentication_error"
+	case http.StatusTooManyRequests:
+		return "rate_limit_error"
+	case http.StatusBadRequest:
+		return "invalid_request_error"
+	default:
+		return "api_error"
+	}
+}
+
+// HandleUsage proxies CommandCode billing and usage endpoints so a client can
+// check remaining credit without calling upstream directly.
+func (p *Proxy) HandleUsage(upstreamPath string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			p.writeOpenAIError(w, http.StatusMethodNotAllowed, "Method not allowed", "invalid_request_error")
+			return
+		}
+
+		// Same key resolution as chat: client header first, then server default.
+		apiKey := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+		if apiKey == "" {
+			apiKey = p.APIKey
+		}
+		if apiKey == "" {
+			p.writeOpenAIError(w, http.StatusUnauthorized, "API key required. Set Authorization header or start the proxy with -api-key.", "authentication_error")
+			return
+		}
+
+		url := p.BaseURL + upstreamPath
+		if r.URL.RawQuery != "" {
+			url += "?" + r.URL.RawQuery
+		}
+
+		req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, url, nil)
+		if err != nil {
+			p.writeOpenAIError(w, http.StatusInternalServerError, "Failed to build request", "server_error")
+			return
+		}
+		req.Header.Set("Authorization", "Bearer "+apiKey)
+		req.Header.Set("x-command-code-version", version.GetCommandCodeVersion())
+
+		resp, err := p.Client.Do(req)
+		if err != nil {
+			p.writeOpenAIError(w, http.StatusBadGateway, "Upstream error: "+err.Error(), "api_error")
+			return
+		}
+		defer resp.Body.Close()
+
+		// Pass the upstream JSON through unchanged so new fields show up without
+		// a proxy release.
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(resp.StatusCode)
+		_, _ = io.Copy(w, io.LimitReader(resp.Body, 1<<20))
+	}
 }
 
 func (p *Proxy) writeOpenAIError(w http.ResponseWriter, status int, message, errType string) {
@@ -155,7 +241,11 @@ func NewProxy(apiKey string, timeout time.Duration) *Proxy {
 		MaxIdleConns:       20,
 		IdleConnTimeout:    90 * time.Second,
 		DisableCompression: false,
-		ForceAttemptHTTP2:  true,
+		// Cloudflare depan api.commandcode.ai menolak (403) request HTTP/2
+		// dengan fingerprint TLS Go dari sebagian IP datacenter. HTTP/1.1
+		// lolos. Jangan dinaikkan sampai upstream berhenti memblokirnya.
+		ForceAttemptHTTP2: false,
+		TLSNextProto:      map[string]func(string, *tls.Conn) http.RoundTripper{},
 		DialContext: (&net.Dialer{
 			Timeout:   30 * time.Second,
 			KeepAlive: 30 * time.Second,
@@ -711,8 +801,11 @@ streamLoop:
 					return
 
 				case "error":
+					if event.Error == nil {
+						continue
+					}
 					log.Printf("[ERROR] Stream error: %s", event.Error.Message)
-					if event.Error != nil && attempt < maxRetries {
+					if attempt < maxRetries {
 						msg := event.Error.Message
 						if strings.Contains(msg, "Rate limit") {
 							time.Sleep(retryDelayRateLimit(attempt))
@@ -727,11 +820,29 @@ streamLoop:
 							continue streamLoop
 						}
 					}
+					// Header 200 sudah terkirim, jadi error diteruskan sebagai
+					// SSE error agar klien tahu alasan gagalnya (mis. geo-block).
+					p.WriteSSEError(w, flusher, event.Error.Message, upstreamErrorType(event.Error.Message))
 					return
 				}
 			}
 		}
 	}
+}
+
+// WriteSSEError mengirim error sebagai event SSE lalu menutup stream.
+// Dipakai ketika header 200 sudah terkirim sehingga status HTTP tidak bisa diubah.
+func (p *Proxy) WriteSSEError(w io.Writer, flusher http.Flusher, message, errType string) {
+	data, err := json.Marshal(api.OpenAIErrorResponse{Error: api.OpenAIError{
+		Message: message,
+		Type:    errType,
+	}})
+	if err != nil {
+		return
+	}
+	fmt.Fprintf(w, "data: %s\n\n", data)
+	fmt.Fprintf(w, "data: [DONE]\n\n")
+	flusher.Flush()
 }
 
 // WriteSSE writes a Server-Sent Event
@@ -743,6 +854,7 @@ func (p *Proxy) WriteSSE(w io.Writer, flusher http.Flusher, resp api.OpenAIChatR
 
 // NonStreamResponse handles non-streaming response
 func (p *Proxy) NonStreamResponse(w http.ResponseWriter, ccResp *http.Response, requestID, model string, created int64) {
+	p.debugServerf("[DEBUG] NonStreamResponse start model=%s", model)
 	decoder := stdjson.NewDecoder(ccResp.Body)
 
 	var content strings.Builder
@@ -833,7 +945,13 @@ func (p *Proxy) NonStreamResponse(w http.ResponseWriter, ccResp *http.Response, 
 				outputTokens = event.TotalUsage.OutputTokens
 			}
 		case "error":
+			if event.Error == nil {
+				continue
+			}
 			log.Printf("[ERROR] Stream error: %s", event.Error.Message)
+			// Tanpa ini, klien menerima balasan "sukses" berisi konten kosong.
+			p.writeOpenAIError(w, upstreamStatus(event.Error.Message), event.Error.Message, upstreamErrorType(event.Error.Message))
+			return
 		}
 	}
 

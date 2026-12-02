@@ -54,6 +54,9 @@ func NewServer(proxy *proxy.Proxy) *Server {
 	mux.HandleFunc("/chat/completions", logger(proxy.HandleChatCompletions))
 	mux.HandleFunc("/v1/responses", logger(proxy.HandleResponses))
 	mux.HandleFunc("/v1/models", logger(proxy.HandleModels))
+	mux.HandleFunc("/v1/usage", logger(proxy.HandleUsage("/alpha/billing/credits")))
+	mux.HandleFunc("/v1/usage/summary", logger(proxy.HandleUsage("/alpha/usage/summary")))
+	mux.HandleFunc("/v1/account", logger(proxy.HandleUsage("/alpha/whoami?limits=1")))
 	mux.HandleFunc("/health", logger(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte(`{"status":"ok"}`))
